@@ -2,10 +2,10 @@
 
 **Use this to pick up the work on another machine or in a new session.** The [README](README.md) covers features, setup and usage. This file covers where things stand, how the code is put together, what was learned the hard way, and what's next.
 
-- **Last updated:** 2026-11-23
-- **Version:** 1.8.1
-- **Branch:** `main`. 1.8.1 is committed locally and not pushed yet
-- **Working tree:** clean
+- **Last updated:** 2026-12-06
+- **Version:** 1.9.0
+- **Branch:** `main`. 1.8.1 is on GitHub; 1.9.0 is local until the user approves the commit and push
+- **Dev machines:** the work PC (`radams1`) and the laptop `RANDYLAPTOP`, where the clone is `C:\Users\Randy\Projects\WeatherFeeds` and 1.8.1 is installed per-user at `%LOCALAPPDATA%\Programs\WeatherFeeds` with a Start menu shortcut
 
 ---
 
@@ -30,11 +30,17 @@ A Windows 10/11 dashboard for the **Memphis DMA**: 27 counties across TN, AR and
 | 1.8 | **Alert log:** `--collect` appends every Actual Moderate/Severe/Extreme NWS alert touching a DMA county to `history\alerts.csv` (UTF-8 with BOM, one row per NWS message, 18 columns, opens in Excel/Sheets). It queries `/alerts?start=` from the previous run minus 2 h (`alerts-state.json`), so alerts between runs aren't missed; deduped by NWS ID; a locked file is retried next run (exit 1). A **📄 Alert log** button on the High Alerts footer opens a %TEMP% copy (Excel locks what it opens). **Collector banner:** red bar on the dashboard when the last run is over 90 min old, got 0 stations, or the share is unreachable; Settings also shows the alert-log count/error. The self-test saves a screenshot next to its report |
 | 1.8.1 | **Crash message and log:** a startup failure shows a message box with plain advice (a damaged/incomplete exe gets its own) and the details, and appends to `%LOCALAPPDATA%\WeatherFeeds\crash.log`. Errors after the window has loaded are logged and the app **keeps running**; `--collect` never shows a box. `--crash-test` simulates the damaged-exe crash. **Fix:** `--selftest` uses its own WebView2 profile (`WebView2-selftest`) and never saves settings. Earlier self-tests shared the user's profile and saved a test contact (`test@example.com`) as the user's NWS contact on the dev PC |
 
+| 1.9.0 | **Coverage area editor** (Settings → Edit coverage area…): pick an NWS office (`wwwroot/offices.js`, 121 offices), tick/untick its counties (fetched live from `/offices/{id}` and `/zones/county/{id}`), add counties from other offices by state, edit radar sites. **Backups:** every save keeps the previous area (newest 30, `region-backups\`), plus Back up to file / Restore from file and the built-in Memphis DMA. Everything follows the area: state panels (any number; 2 or 3 columns), alert area, LSR states, river bbox, radar sites (+ nearest RIDGE regional sector), **climate sites found automatically** (airports in the area that have an ACIS `XXXthr` record, cached 30 days). A station-wide `region.json` next to the exe on the share overrides each PC's own area and drives `--collect` (station list rebuilds when the county list changes; alert log uses the same counties) |
+| 1.8.1 → | `counties.js` now defines `DEFAULT_REGION` ({name, office, radars, counties with zone `id` and `radar`}), not `COUNTIES` |
+
 **Verified:**
+- **1.9.0 in the browser preview:** editor loads all 55 MEG counties with the 27 ticked; switching to Nashville (OHX) and adding Shelby rebuilds the dashboard (1 state panel, 39 counties, 6 radars, 4 climate sites found, 98 gauges); restoring the built-in default brings Memphis back, with Nashville kept as a backup.
+- **1.9.0 in the app:** `--selftest` with no region file is unchanged (Memphis DMA, 27 counties, 3 climate sites, 44 gauges). On a test share with a 3-county `region.json`, `--collect` rebuilt its station list (6 stations) and alert log for those counties, and a client showed "Test area", TN + MS, source "shared".
 - **Every build** has passed `--selftest`: all 27 counties loading, NWS User-Agent seen on the wire, history, SPC, climate and rivers.
 - **The collector** was tested end-to-end on a fake share in a temp folder. The first run saved 8,416 readings for 14 stations. Incremental runs take about 2 s, a second collector exits with code 3, and a client reads the share without writing to it.
 
 **Not verified yet:**
+- **1.9.0 in the Windows app:** Save & apply (writes `%LOCALAPPDATA%\WeatherFeeds\region.json` with a backup, re-injects `WF_HOST`, reloads), the Back up / Restore file dialogs and the automatic-backup list. Same page code as the tested browser flow, but the host side needs a manual check.
 - `install-collector.ps1` has passed a syntax check but has **never been run**, because it changes Windows scheduled tasks.
 - **Start with Windows (1.7)**: the self-test confirms the checkbox shows and reads the registry, but ticking it, signing in with it on, and the tray start have **not been tried**, since that writes the user's Run key. Needs a manual check.
 - Moving the pointer to the **center** of the card (1.5) hasn't been confirmed by the user. They did confirm the earlier version, which landed near the top of the card.
@@ -80,14 +86,16 @@ src/WeatherFeeds/
   MainWindow.xaml(.cs)     WebView2 host, tray, popups, exit confirm, page<->host messages, --selftest, --demo
   HostSettings.cs          %LOCALAPPDATA%\WeatherFeeds\settings.json (window, topmost, tray, User-Agent, history days)
   HistoryStore.cs          One CSV per station; merge, trim, read-only load for the share
-  SharedConfig.cs          WeatherFeeds.shared.json next to the exe (historyFolder, contactEmail, collectorRetentionDays)
+  SharedConfig.cs          WeatherFeeds.shared.json next to the exe (historyFolder, contactEmail, collectorRetentionDays, regionFile)
+  RegionStore.cs           Coverage area: shared region.json > local region.json > built-in default; save with backups; validation
   AlertLog.cs              --collect: Moderate+ DMA alerts -> alerts.csv (query, dedupe, CSV writing/reading)
   StartupRegistration.cs   Start with Windows: HKCU Run entry "<exe>" --startup
   Collector.cs             --collect: station list, paged fetch, lock file, log, status JSON, exit codes
   Assets/                  WeatherFeeds.ico plus make_icon.py (cuts the icon from the master artwork)
   wwwroot/
     index.html             The whole dashboard UI (HTML/CSS/JS, about 1,300 lines)
-    counties.js            The 27 counties as JSON after "const COUNTIES =" (shared by the page and the collector)
+    counties.js            Built-in coverage area as JSON after "const DEFAULT_REGION =" (read by the page and RegionStore)
+    offices.js             NWS offices for the picker: [id, name, states, county count] (regenerate from /offices/{id})
     icon.png               Header logo
 deploy/                    WeatherFeeds.shared.sample.json and install-collector.ps1 (copied into publish\ by publish.ps1)
 publish.ps1                Builds the single-file exe into .\publish (gitignored)
@@ -122,8 +130,11 @@ nuget.config               Adds nuget.org; the dev PC had no package source conf
 | `sharedStatus` | Re-read only `collector-status.json`; the host replies `{type:'sharedStatus', shared}` |
 | `histRetention` | Change how many days of history are kept |
 | `openHistory` | Open the history folder in Explorer |
+| `regionSave` | Save this PC's coverage area (refused when the share sets it), back up the old one, reload the page |
+| `regionExport` / `regionImport` | Save-as / Open dialogs; import replies `{type:'regionImported', region, file, error}` |
+| `regionBackups` / `regionRestore` | List automatic backups (`regionBackupList`) / load one into the editor (`regionImported`) |
 
-**Values the host injects into the page** before load: `window.WF_HOST = {userAgent, version, build, startup}`.
+**Values the host injects into the page** before load: `window.WF_HOST = {userAgent, version, build, startup, region:{region, shared, path}|null, sharedRegionPath}`. The page builds `COUNTIES`, `STATES`, radar sites and everything else from `region` (or `DEFAULT_REGION` when it's null), so a coverage change needs a page reload; the host replaces this script first.
 - The page restores the contact email from it if page storage was reset.
 - The default app name in the User-Agent follows the version.
 

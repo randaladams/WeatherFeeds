@@ -12,4 +12,9 @@
 
   // How many days of history the collector keeps.
   "collectorRetentionDays": 400
+
+  // Optional: one coverage area (set of counties) for every PC and for the collector.
+  // A region.json next to this file is used automatically if it exists. Make one on any PC with
+  // Settings -> Edit coverage area -> Back up to file. To use a file with another name, add:
+  //   "regionFile": "region.json"
 }

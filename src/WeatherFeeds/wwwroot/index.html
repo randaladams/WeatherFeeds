@@ -51,7 +51,7 @@ select,input[type=text],input[type=email],input[type=password]{background:var(--
 #soundBanner.show{display:block}
 #collectorBanner{display:none;background:var(--bad);color:#fff;padding:6px 16px;font-weight:600;cursor:pointer}
 #collectorBanner.show{display:block}
-main{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:12px;padding:12px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:repeat(var(--cols,2),1fr);grid-template-rows:repeat(var(--rows,2),1fr);gap:12px;padding:12px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;min-height:0;overflow:hidden;box-shadow:var(--shadow)}
 .panel.state{cursor:pointer;transition:border-color .15s}
 .panel.state:hover{border-color:var(--accent)}
@@ -90,6 +90,26 @@ td.hl{font-variant-numeric:tabular-nums;color:var(--muted)}
 /* ---------- Full screens (county detail, radar) ---------- */
 .screen{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:10}
 .screen.show{display:flex}
+/* ---------- Coverage-area editor ---------- */
+#coverage .cvbody{flex:1;overflow:auto;padding:16px;display:grid;grid-template-columns:minmax(320px,420px) 1fr;gap:14px;align-content:start}
+#coverage .card h3{margin:0 0 10px;font-size:15px}
+#coverage .row label{min-width:90px}
+#coverage select,#coverage input[type=text]{min-width:0;flex:1}
+.cvnote{grid-column:1/-1;background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:10px 14px}
+.cvnote.warn{border-left-color:var(--warn)}
+.cvstate{margin:10px 0 4px;font-weight:600;display:flex;align-items:center;gap:8px}
+.cvstate .sub{font-weight:400}
+.cvlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:2px 10px}
+.cvlist label{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:4px;cursor:pointer}
+.cvlist label:hover{background:var(--panel2)}
+.cvlist label.off{color:var(--muted)}
+.cvextra{display:flex;flex-wrap:wrap;gap:6px}
+.cvextra span{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:2px 4px 2px 10px;display:inline-flex;align-items:center;gap:4px}
+.cvextra button{border:0;background:none;cursor:pointer;color:var(--muted);font-size:14px;padding:0 4px}
+.cvextra button:hover{color:var(--bad)}
+.cvbackups div{display:flex;align-items:center;gap:10px;padding:4px 0;border-bottom:1px solid var(--line2)}
+.cvbackups div span{flex:1}
+@media (max-width:900px){#coverage .cvbody{grid-template-columns:1fr}}
 #detail .grid{flex:1;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px;align-content:start}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;box-shadow:var(--shadow)}
 .card.has-alert{border-color:var(--severe)}
@@ -196,7 +216,7 @@ code{font:12px Consolas,monospace;background:var(--panel2);padding:2px 5px;borde
 </head>
 <body>
 <header>
-  <h1><img src="icon.png" alt="" class="logo">WeatherFeeds <span class="ver"></span> <small>Memphis DMA · 27 counties · NWS api.weather.gov</small></h1>
+  <h1><img src="icon.png" alt="" class="logo">WeatherFeeds <span class="ver"></span> <small id="regionLabel"></small></h1>
   <span class="spacer"></span>
   <button class="btn" id="openRadar">📡 Radar</button>
   <button class="btn" id="openRivers">🌊 Rivers<span id="riverFlag"></span></button>
@@ -260,11 +280,30 @@ code{font:12px Consolas,monospace;background:var(--panel2);padding:2px 5px;borde
   <div class="grid" id="rvGrid"></div>
 </div>
 
+<div id="coverage" class="screen">
+  <header>
+    <button class="btn" data-close>← Dashboard</button>
+    <h1>Coverage area</h1>
+    <span class="clock" id="cvSummary"></span>
+    <span class="spacer"></span>
+    <button class="btn" id="cvImport" title="Load a coverage area from a backup file">📂 Restore from file…</button>
+    <button class="btn" id="cvExport" title="Save the coverage area to a file you can keep or copy to another PC">💾 Back up to file…</button>
+    <button class="btn on" id="cvSave">✓ Save &amp; apply</button><span class="ver"></span>
+  </header>
+  <div class="cvbody" id="cvBody"></div>
+</div>
+<input type="file" id="cvFile" accept=".json,application/json" hidden>
+
 <div id="tip"></div>
 <div id="scrim"></div>
 <aside id="settings">
   <header><h1>Settings</h1><span class="ver"></span><span class="spacer"></span><button class="btn" id="closeSettings">✕</button></header>
   <div class="sb">
+    <h3>Coverage area</h3>
+    <div id="regionSummary" style="font-weight:600"></div>
+    <div class="hint" id="regionSource"></div>
+    <div class="row"><button class="btn" id="openCoverage">🗺 Edit coverage area…</button></div>
+
     <h3>Appearance</h3>
     <div class="row"><label>Theme</label>
       <span class="seg" id="themeSeg"><button data-theme="auto">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></span></div>
@@ -321,14 +360,57 @@ code{font:12px Consolas,monospace;background:var(--panel2);padding:2px 5px;borde
 </aside>
 
 <script src="counties.js"></script>
+<script src="offices.js"></script>
 <script>
-// ---------- Configuration ----------
-const STATES = {TN:'Tennessee', AR:'Arkansas', MS:'Mississippi'};
-// COUNTIES comes from counties.js (loaded just before this script).
-const RADAR_SITES = [
-  ['KNQA','Memphis'],['KGWX','Columbus MS'],['KLZK','Little Rock'],['KPAH','Paducah'],
-  ['SOUTHMISSVLY','Regional'],['CONUS','National'],
-];
+// ---------- Coverage area ----------
+// Which counties the dashboard covers. First match wins:
+//   1. the station's region.json on the share (passed in by the Windows app; read-only here),
+//   2. this PC's saved coverage area (Settings → Coverage area),
+//   3. the built-in default in counties.js (Memphis DMA).
+// Everything else (state panels, alert area, radar sites, rivers, climate sites, storm reports) follows it.
+const STATE_INFO = {AL:['01','Alabama'],AK:['02','Alaska'],AZ:['04','Arizona'],AR:['05','Arkansas'],CA:['06','California'],
+  CO:['08','Colorado'],CT:['09','Connecticut'],DE:['10','Delaware'],DC:['11','District of Columbia'],FL:['12','Florida'],
+  GA:['13','Georgia'],HI:['15','Hawaii'],ID:['16','Idaho'],IL:['17','Illinois'],IN:['18','Indiana'],IA:['19','Iowa'],
+  KS:['20','Kansas'],KY:['21','Kentucky'],LA:['22','Louisiana'],ME:['23','Maine'],MD:['24','Maryland'],MA:['25','Massachusetts'],
+  MI:['26','Michigan'],MN:['27','Minnesota'],MS:['28','Mississippi'],MO:['29','Missouri'],MT:['30','Montana'],NE:['31','Nebraska'],
+  NV:['32','Nevada'],NH:['33','New Hampshire'],NJ:['34','New Jersey'],NM:['35','New Mexico'],NY:['36','New York'],
+  NC:['37','North Carolina'],ND:['38','North Dakota'],OH:['39','Ohio'],OK:['40','Oklahoma'],OR:['41','Oregon'],
+  PA:['42','Pennsylvania'],RI:['44','Rhode Island'],SC:['45','South Carolina'],SD:['46','South Dakota'],TN:['47','Tennessee'],
+  TX:['48','Texas'],UT:['49','Utah'],VT:['50','Vermont'],VA:['51','Virginia'],WA:['53','Washington'],WV:['54','West Virginia'],
+  WI:['55','Wisconsin'],WY:['56','Wyoming'],AS:['60','American Samoa'],GU:['66','Guam'],MP:['69','Northern Mariana Islands'],
+  PR:['72','Puerto Rico'],VI:['78','U.S. Virgin Islands']};
+function validRegion(r){
+  return !!r && typeof r==='object' && Array.isArray(r.counties) && r.counties.length>0 && r.counties.every(c=>c &&
+    /^\d{6}$/.test(c.fips) && STATE_INFO[c.st] && c.name && Number.isFinite(+c.lat) && Number.isFinite(+c.lon));
+}
+const REGION_INFO = (()=>{
+  const fromHost = window.WF_HOST?.region;
+  if (validRegion(fromHost?.region)) return {region:fromHost.region, source:fromHost.shared ? 'shared' : 'local', path:fromHost.path||''};
+  if (!window.chrome?.webview){      // browser preview keeps its coverage area in localStorage
+    let saved = null; try{ saved = JSON.parse(localStorage.getItem('wf.region.v1')); }catch{}
+    if (validRegion(saved)) return {region:saved, source:'local', path:''};
+  }
+  return {region:DEFAULT_REGION, source:'default', path:''};
+})();
+const REGION = REGION_INFO.region;
+const REGION_NAME = REGION.name || 'Coverage area';
+const COUNTIES = REGION.counties.map(c=>({...c, lat:+c.lat, lon:+c.lon}));
+const STATES = Object.fromEntries([...new Set(COUNTIES.map(c=>c.st))].map(s=>[s, STATE_INFO[s][1]]));
+const STATE_LIST = Object.keys(STATES);
+const REGION_BOX = {w:Math.min(...COUNTIES.map(c=>c.lon)), e:Math.max(...COUNTIES.map(c=>c.lon)),
+                    s:Math.min(...COUNTIES.map(c=>c.lat)), n:Math.max(...COUNTIES.map(c=>c.lat))};
+const REGION_KEY = COUNTIES.map(c=>c.fips).sort().join(',');
+// Radar: the region's list (editable), else each county's own radar; plus the nearest NWS regional mosaic and national.
+const RADAR_NAMES = {KNQA:'Memphis', KGWX:'Columbus MS', KLZK:'Little Rock', KPAH:'Paducah'};
+const RIDGE_SECTORS = [['PACNORTHWEST',46,-120],['NORTHROCKIES',45,-108],['UPPERMISSVLY',43,-95],['CENTGRLAKES',42,-86],
+  ['NORTHEAST',42,-74],['PACSOUTHWEST',36,-119],['SOUTHROCKIES',35,-108],['SOUTHPLAINS',32,-99],['SOUTHMISSVLY',33,-90],
+  ['SOUTHEAST',31,-83],['ALASKA',63,-150],['HAWAII',20.5,-157],['CARIB',18.2,-66.5],['GUAM',13.5,144.8]];
+function nearestSector(lat, lon){
+  return RIDGE_SECTORS.reduce((a,s)=>{ const d = (s[1]-lat)**2 + ((s[2]-lon)*Math.cos(lat*Math.PI/180))**2; return d<a[1] ? [s[0],d] : a; }, ['CONUS',Infinity])[0];
+}
+const regionRadars = (REGION.radars?.length ? REGION.radars : [...new Set(COUNTIES.map(c=>c.radar).filter(Boolean))]).filter(r=>/^[A-Z0-9]{3,5}$/.test(r));
+const RADAR_SITES = regionRadars.map(r=>[r, RADAR_NAMES[r]||r])
+  .concat([[nearestSector((REGION_BOX.s+REGION_BOX.n)/2, (REGION_BOX.w+REGION_BOX.e)/2),'Regional'],['CONUS','National']]);
 const BY_FIPS = Object.fromEntries(COUNTIES.map(c=>[c.fips,c]));
 const SEV_RANK = {Extreme:0, Severe:1, Moderate:2, Minor:3, Unknown:4};
 const API = 'https://api.weather.gov';
@@ -348,6 +430,7 @@ const IS_APP = !!HOST;
 const postHost = (type, value) => { try{ HOST && HOST.postMessage({type, value}); }catch{} };
 const prefs = Object.assign({}, DEFAULTS, store.get('wf.prefs.v1', {}));
 const savePrefs = ()=>store.set('wf.prefs.v1', prefs);
+if (!RADAR_SITES.some(([id])=>id===prefs.radarSite)) prefs.radarSite = RADAR_SITES[0][0];   // the coverage area changed
 // The Windows app passes its saved User-Agent in; recover the contact email from it if page storage was reset.
 // Version comes from the Windows app (set once in WeatherFeeds.csproj); the browser preview has none.
 const APP_VERSION = window.WF_HOST?.version || null, APP_BUILD = window.WF_HOST?.build || '';
@@ -519,7 +602,7 @@ async function refreshAlerts(){
   alertMeta.loading = true; render();
   refreshLSR().then(render);
   try{
-    const j = await nws(`${API}/alerts/active?area=TN,AR,MS`);
+    const j = await nws(`${API}/alerts/active?area=${STATE_LIST.join(',')}`);
     alerts = j.features.map(f=>f.properties).map(p=>({...p, dma:(p.geocode?.SAME||[]).map(s=>s.padStart(6,'0')).filter(s=>BY_FIPS[s])}))
       .filter(p=>p.dma.length);
     if (DEMO) alerts = demoAlerts().concat(alerts);
@@ -545,9 +628,12 @@ function demoAlerts(){
   const mk = (id,event,severity,dma,urgency,headline)=>({id:'demo-'+id,event:'[DEMO] '+event,severity,dma,urgency,certainty:'Observed',
     senderName:'NWS Memphis TN',sent:h(0),ends:h(1),headline,description:'Sample alert for layout preview only. Not a real warning.',instruction:''});
   return [
-    mk(1,'Tornado Warning','Extreme',['047157','028033'],'Immediate','Tornado Warning for Shelby TN and DeSoto MS'),
-    mk(2,'Severe Thunderstorm Warning','Severe',['005035','005093'],'Immediate','Severe Thunderstorm Warning for Crittenden and Mississippi AR'),
-    mk(3,'Flood Watch','Moderate',['028027','028119','028107'],'Expected','Flood Watch for Coahoma, Quitman and Panola MS'),
+    // Sample counties from the coverage area, spread across its list so several states show up.
+    ...[[0,'Tornado Warning','Extreme','Immediate'],[1,'Severe Thunderstorm Warning','Severe','Immediate'],[2,'Flood Watch','Moderate','Expected']]
+      .map(([i, ev, sev, urg])=>{
+        const pick = [0,1].map(k=>COUNTIES[Math.floor((i*2+k)*COUNTIES.length/6)]).filter((c,j,a)=>c && a.indexOf(c)===j);
+        return mk(i+1, ev, sev, pick.map(c=>c.fips), urg, `${ev} for ${pick.map(c=>`${c.name} ${c.st}`).join(' and ')}`);
+      }),
   ];
 }
 const alertsFor = fips => alerts.filter(a=>a.dma.includes(fips));
@@ -706,19 +792,40 @@ function spcRisk(day, c){
 const spcChip = r => r ? `<span class="spc" style="background:${esc(r.fill)}" title="${esc(r.name)} risk">${r.name}</span>` : 'None';
 
 // ---------- Climate normals and records (ACIS threaded climate sites) ----------
-const CLIMATE_SITES = [
+// The long-record ("threaded") climate sites are named after airports: Memphis is MEMthr. ACIS's area search doesn't
+// list them, so find the airports around the coverage area and keep those that have one. Cached for 30 days per area.
+let CLIMATE_SITES = REGION_INFO.source==='default' ? [
   {sid:'MEMthr', name:'Memphis',   lat:35.06, lon:-89.99},
   {sid:'TUPthr', name:'Tupelo',    lat:34.26, lon:-88.77},
   {sid:'JBRthr', name:'Jonesboro', lat:35.83, lon:-90.65},
-];
+] : null;
 const climate = {};
 let climateLoading = null;
 const acis = params => getJSON('https://data.rcc-acis.org/StnData?params='+encodeURIComponent(JSON.stringify(params)));
 const acisNum = v => v==null || v==='M' ? null : v==='T' ? 0 : +v;
+async function climateSites(){
+  if (CLIMATE_SITES) return CLIMATE_SITES;
+  const cached = store.get('wf.climsites.v1', null);
+  if (cached?.key===REGION_KEY && Date.now()-cached.at < 30*864e5) return CLIMATE_SITES = cached.sites;
+  const p = 0.4, bx = REGION_BOX, today = localDate();
+  const m = await getJSON('https://data.rcc-acis.org/StnMeta?params='+encodeURIComponent(JSON.stringify({
+    bbox:`${(bx.w-p).toFixed(2)},${(bx.s-p).toFixed(2)},${(bx.e+p).toFixed(2)},${(bx.n+p).toFixed(2)}`,
+    meta:'sids,name,ll', elems:'maxt', sdate:new Date(Date.now()-30*864e5).toISOString().slice(0,10), edate:today})));
+  const airports = [...new Map((m.meta||[]).map(s=>[(s.sids||[]).find(x=>/ 3$/.test(x))?.split(' ')[0], s]).filter(([faa])=>faa)).entries()].slice(0,40);
+  const found = [];
+  await pool(airports, 4, async ([faa, s])=>{
+    try{
+      const d = await acis({sid:faa+'thr', sdate:today, edate:today, elems:[{name:'maxt',normal:'1'}]});
+      if (d.meta) found.push({sid:faa+'thr', name:String(d.meta.name||s.name).replace(/ Area$/,''), lat:s.ll[1], lon:s.ll[0]});
+    }catch{}
+  });
+  store.set('wf.climsites.v1', {key:REGION_KEY, at:Date.now(), sites:found});
+  return CLIMATE_SITES = found;
+}
 function refreshClimate(){
   const today = localDate();
-  if (CLIMATE_SITES.every(s=>climate[s.sid]?.date===today)) return Promise.resolve();
-  return climateLoading ||= Promise.all(CLIMATE_SITES.map(async s=>{
+  if (CLIMATE_SITES && CLIMATE_SITES.every(s=>climate[s.sid]?.date===today)) return Promise.resolve();
+  return climateLoading ||= climateSites().catch(()=>[]).then(sites=>Promise.all(sites.map(async s=>{
     if (climate[s.sid]?.date===today) return;
     try{
       const md = today.slice(5), first = md==='02-29' ? '1872' : '1870';
@@ -735,12 +842,12 @@ function refreshClimate(){
         ytd:acisNum(d[5]), ytdNorm:acisNum(d[6]), recHi:acisNum(sm[0]?.[0]), recHiYr:sm[0]?.[1]?.slice(0,4),
         recLo:acisNum(sm[1]?.[0]), recLoYr:sm[1]?.[1]?.slice(0,4)};
     }catch{}
-  })).finally(()=>climateLoading = null);
+  }))).finally(()=>climateLoading = null);
 }
 function nearestClimate(c){
   let best = null, bd = Infinity;
-  for (const s of CLIMATE_SITES){ const d = (s.lat-c.lat)**2 + ((s.lon-c.lon)*Math.cos(c.lat*Math.PI/180))**2; if (d<bd){ bd=d; best=s; } }
-  return climate[best.sid];
+  for (const s of CLIMATE_SITES||[]){ const d = (s.lat-c.lat)**2 + ((s.lon-c.lon)*Math.cos(c.lat*Math.PI/180))**2; if (d<bd){ bd=d; best=s; } }
+  return best ? climate[best.sid] : null;
 }
 
 // ---------- Local storm reports, last 24 h (Iowa Environmental Mesonet) ----------
@@ -748,10 +855,10 @@ let lsr = [];
 async function refreshLSR(){
   try{
     // Filter by state on the server: the unfiltered feed is capped at 100 reports nationwide.
-    const j = await getJSON('https://mesonet.agron.iastate.edu/geojson/lsr.php?states=TN,AR,MS&hours=24');
+    const j = await getJSON(`https://mesonet.agron.iastate.edu/geojson/lsr.php?states=${STATE_LIST.join(',')}&hours=24`);
     lsr = j.features.map(f=>f.properties);
   }catch{}
-  if (DEMO) lsr = lsr.concat([{county:'Shelby', state:'TN', city:'Bartlett', typetext:'[DEMO] TSTM WND DMG', magnitude:'', unit:'',
+  if (DEMO) lsr = lsr.concat([{county:COUNTIES[0].name, state:COUNTIES[0].st, city:COUNTIES[0].seat||COUNTIES[0].name, typetext:'[DEMO] TSTM WND DMG', magnitude:'', unit:'',
     valid:new Date(Date.now()-3600e3).toISOString(), remark:'Sample report for layout preview only.'}]);
 }
 const nameKey = s => String(s||'').toLowerCase().replace(/[^a-z]/g,'');
@@ -766,7 +873,9 @@ async function refreshRivers(){
   if (rivers.loading) return;
   rivers.loading = true; renderRivers();
   try{
-    const b = await getJSON('https://api.water.noaa.gov/nwps/v1/gauges?bbox.xmin=-91.0&bbox.ymin=34.0&bbox.xmax=-88.4&bbox.ymax=36.3&srid=EPSG_4326');
+    // Gauges in a box around the coverage area's county seats (a little wider, so border rivers are included).
+    const p = 0.3, bx = REGION_BOX;
+    const b = await getJSON(`https://api.water.noaa.gov/nwps/v1/gauges?bbox.xmin=${(bx.w-p).toFixed(2)}&bbox.ymin=${(bx.s-p).toFixed(2)}&bbox.xmax=${(bx.e+p).toFixed(2)}&bbox.ymax=${(bx.n+p).toFixed(2)}&srid=EPSG_4326`);
     const list = b.gauges.filter(g=>g.status?.observed?.primary>-999 && FLOOD_ORDER[g.status.observed.floodCategory]!=null);
     await pool(list, 4, async g=>{
       if (!gaugeInfo[g.lid] || Date.now()-gaugeInfo[g.lid].at > 7*864e5){
@@ -926,9 +1035,9 @@ function alertsPanel(){
   const unacked = high.filter(a=>!acked.has(a.id)).length;
   const body = m.fetchedAt===0 && m.loading ? '<div class="loading">Loading alerts…</div>'
     : high.length ? high.map(alertCard).join('')
-    : `<div class="none"><div class="big">✓</div>No ${prefs.incModerate?'moderate-or-higher':'Severe/Extreme'} alerts in the DMA${other?`<br><small>${other} lower-severity alert${other>1?'s':''} active</small>`:''}</div>`;
+    : `<div class="none"><div class="big">✓</div>No ${prefs.incModerate?'moderate-or-higher':'Severe/Extreme'} alerts in the coverage area${other?`<br><small>${other} lower-severity alert${other>1?'s':''} active</small>`:''}</div>`;
   const upd = m.updated ? +new Date(m.updated) : 0;
-  return `<section class="panel"><div class="ph"><h2>High Alerts</h2><span class="count">${high.length} active · ${alerts.length} total in DMA</span>
+  return `<section class="panel"><div class="ph"><h2>High Alerts</h2><span class="count">${high.length} active · ${alerts.length} total in area</span>
       <span class="badge">${unacked?`<button class="btn" data-ack="all">Acknowledge all (${unacked})</button>`:''} ${prefs.sound?'🔔':'🔕'}</span></div>
     <div class="pb">${body}</div>
     <div class="pf"><span>Fetched <b data-ago="${m.fetchedAt}">${ago(m.fetchedAt)}</b></span>
@@ -952,7 +1061,7 @@ function countyCard(c){
   const obsTs = o ? +new Date(o.timestamp) : 0;
   const fc = (d.fc?.periods||[]).slice(0,6).map(p=>`<div><b>${esc(p.name)}</b><span class="tt">${p.temperature}°</span> ${p.probabilityOfPrecipitation?.value?`💧${p.probabilityOfPrecipitation.value}%`:''}<br>${esc(p.shortForecast)}</div>`).join('');
   return `<div class="card ${al.some(isHigh)?'has-alert':''} ${c.fips===selectedCounty?'sel':''}" data-card="${c.fips}">
-    <h3>${esc(c.name)} County</h3><div class="seat">${esc(c.seat)} · ${meta[c.fips]?.office||''} · station ${o?.sid||'—'}</div>
+    <h3>${esc(c.name)} County</h3><div class="seat">${esc([c.seat, meta[c.fips]?.office, `station ${o?.sid||'—'}`].filter(Boolean).join(' · '))}</div>
     ${al.length?`<div class="chips">${al.map(a=>`<span class="pill sev-${a.severity}" title="${esc(a.headline)}">${esc(a.event)}</span>`).join('')}</div>`:''}
     ${d.err?`<div class="err">Error: ${esc(d.err)}</div>`:''}
     <div class="now"><span class="big">${t!=null?t+'°':'—'}</span><div><div>${esc(o?.textDescription||'')}</div>
@@ -1015,7 +1124,7 @@ function zoomView(c){
   const periods = (d.fc?.periods||[]).map(p=>`<div class="zper"><div class="zph"><b>${esc(p.name)}</b><span class="tt">${p.temperature}°</span>${p.probabilityOfPrecipitation?.value?`<span>💧 ${p.probabilityOfPrecipitation.value}%</span>`:''}</div>${esc(p.detailedForecast||p.shortForecast)}</div>`).join('');
   return `<div class="zrow">
       <section class="card znow">
-        <div class="seat">${esc(c.seat)} · NWS ${meta[c.fips]?.office||''} · station ${o?.sid||'—'}</div>
+        <div class="seat">${esc([c.seat, meta[c.fips]?.office && 'NWS '+meta[c.fips].office, `station ${o?.sid||'—'}`].filter(Boolean).join(' · '))}</div>
         <div class="now"><span class="big">${t!=null?t+'°':'—'}</span><div><div class="zcond">${esc(o?.textDescription||'')}</div>
           <div class="sub">Observed <span class="${ageClass(obsTs,75,150)}" data-ago="${obsTs}">${ago(obsTs)}</span></div></div></div>
         <div class="facts">${facts.map(([k,v])=>`<div><b>${k}</b>${v}</div>`).join('')}</div>
@@ -1095,7 +1204,10 @@ function updateCollectorBanner(){
   if (p) el.textContent = `⚠ ${p} Click for details.`;
 }
 function render(){
-  document.getElementById('main').innerHTML = statePanel('TN')+statePanel('AR')+statePanel('MS')+alertsPanel();
+  // One panel per state in the coverage area, plus High Alerts: 2 columns up to 4 panels, then 3.
+  const mainEl = document.getElementById('main'), panes = STATE_LIST.length+1, cols = panes<=4 ? 2 : 3;
+  mainEl.style.setProperty('--cols', cols); mainEl.style.setProperty('--rows', Math.ceil(panes/cols));
+  mainEl.innerHTML = STATE_LIST.map(statePanel).join('')+alertsPanel();
   updateHistInfo();
   document.querySelectorAll('button[data-trend]').forEach(b=>b.classList.toggle('on', +b.dataset.trend===prefs.trendDays));
   if (screen==='county'){
@@ -1146,10 +1258,255 @@ function showScreen(s, fips){
   document.getElementById('zoom').classList.toggle('show', s==='county');
   document.getElementById('radar').classList.toggle('show', s==='radar');
   document.getElementById('rivers').classList.toggle('show', s==='rivers');
+  document.getElementById('coverage').classList.toggle('show', s==='coverage');
   document.getElementById('tip').style.display = 'none';
   if (s==='radar'){ renderRadarControls(); refreshRadar(); }
   if (s==='rivers'){ renderRivers(); if (!rivers.fetchedAt) refreshRivers(); }
   render();
+}
+
+// =====================================================================================
+// Coverage-area editor (Settings → Coverage area): pick an NWS office, add or remove counties,
+// back up to a file, restore from a file or an automatic backup.
+// =====================================================================================
+const OFFICES = NWS_OFFICES.map(([id, name, states, count])=>({id, name, states, count}));
+const officeById = Object.fromEntries(OFFICES.map(o=>[o.id, o]));
+const zoneCache = {};                  // county zone id -> county record
+const stateZones = {};                 // state -> [{id, name}] for "add a county"
+let cv = null;                         // the editor's working copy (nothing changes until Save)
+
+const zoneFips = id => '0' + STATE_INFO[id.slice(0,2)][0] + id.slice(3,6);       // TNC157 -> 047157 (SAME code)
+function ringCentroid(r){
+  let a = 0, x = 0, y = 0;
+  for (let i=0, j=r.length-1; i<r.length; j=i++){ const f = r[j][0]*r[i][1] - r[i][0]*r[j][1]; a += f; x += (r[j][0]+r[i][0])*f; y += (r[j][1]+r[i][1])*f; }
+  return a ? {lon:x/(3*a), lat:y/(3*a), area:Math.abs(a/2)} : null;
+}
+function insidePoint(g){                 // a point inside the county's largest piece (centroid if it's inside)
+  const polys = g?.type==='Polygon' ? [g.coordinates] : g?.type==='MultiPolygon' ? g.coordinates : [];
+  let best = null;
+  for (const p of polys){ const c = ringCentroid(p[0]); if (c && (!best || c.area>best.area)) best = {...c, poly:p}; }
+  if (!best) return null;
+  if (inPoly(best.poly, best.lon, best.lat)) return best;
+  const v = best.poly[0], avg = {lon:v.reduce((s,q)=>s+q[0],0)/v.length, lat:v.reduce((s,q)=>s+q[1],0)/v.length};
+  return inPoly(best.poly, avg.lon, avg.lat) ? avg : {lon:v[0][0], lat:v[0][1]};
+}
+async function zoneCounty(id){
+  if (zoneCache[id]) return zoneCache[id];
+  const z = await nws(`${API}/zones/county/${id}`, 2), pt = insidePoint(z.geometry);
+  if (!pt) throw new Error(`${id} has no map shape`);
+  const fips = zoneFips(id), known = cv?.selected.get(fips) || BY_FIPS[fips];   // keep a county seat we already know
+  return zoneCache[id] = {id, st:id.slice(0,2), name:z.properties.name, fips, seat:known?.seat||'',
+    lat:known?.lat ?? +pt.lat.toFixed(4), lon:known?.lon ?? +pt.lon.toFixed(4), radar:known?.radar||''};
+}
+function stateOrder(list){               // states in the order the current area lists them, then the rest A–Z
+  const seen = [...new Set(COUNTIES.map(c=>c.st))];
+  return [...new Set(list.map(c=>c.st))].sort((a,b)=>(seen.indexOf(a)+1||99)-(seen.indexOf(b)+1||99) || a.localeCompare(b));
+}
+const sortCounties = list => { const order = stateOrder(list); return [...list].sort((a,b)=>order.indexOf(a.st)-order.indexOf(b.st) || a.name.localeCompare(b.name)); };
+
+function editRegion(r, note){
+  cv = {name:r.name||'', office:r.office||'', radarsText:(r.radars||[]).join(', '),
+        selected:new Map(r.counties.map(c=>[c.fips, {...c, lat:+c.lat, lon:+c.lon}])),
+        officeCounties:null, busy:null, msg:note||'', msgWarn:false, backups:cv?.backups||null, addState:cv?.addState||''};
+  renderCoverage();
+  if (cv.office && officeById[cv.office]) loadOffice(cv.office, false);
+}
+function openCoverage(){
+  document.body.classList.remove('settings-open');
+  showScreen('coverage');
+  editRegion(REGION);
+  listBackups();
+}
+async function loadOffice(id, replace){
+  cv.office = id; cv.officeCounties = null; cv.busy = `Loading ${officeById[id]?.name||id}…`; renderCoverage();
+  try{
+    const o = await nws(`${API}/offices/${id}`, 2);
+    const ids = (o.responsibleCounties||[]).map(u=>u.split('/').pop()).filter(z=>/^[A-Z]{2}C\d{3}$/.test(z) && STATE_INFO[z.slice(0,2)]);
+    const list = []; let done = 0, failed = 0;
+    await pool(ids, 6, async z=>{
+      try{ list.push(await zoneCounty(z)); }catch{ failed++; }
+      cv.busy = `Loading ${officeById[id]?.name||id} counties… ${++done}/${ids.length}`; coverageStatus();
+    });
+    cv.officeCounties = sortCounties(list);
+    if (replace){ cv.selected = new Map(list.map(c=>[c.fips, c])); if (!cv.name || cv.name===REGION_NAME) cv.name = `NWS ${officeById[id]?.name||id}`; }
+    cv.msg = failed ? `${failed} of ${ids.length} counties couldn't be loaded from NWS. Try again later.` : cv.msg; cv.msgWarn = !!failed;
+  }catch(e){ cv.msg = `Couldn't load that office's counties: ${e.message||e}`; cv.msgWarn = true; }
+  cv.busy = null; renderCoverage();
+}
+async function loadStateZones(st){
+  if (stateZones[st]) return stateZones[st];
+  const j = await nws(`${API}/zones?type=county&area=${st}`, 2);
+  return stateZones[st] = j.features.map(f=>({id:f.properties.id, name:f.properties.name}))
+    .filter(z=>/^[A-Z]{2}C\d{3}$/.test(z.id)).sort((a,b)=>a.name.localeCompare(b.name));
+}
+function buildRegion(){
+  const radars = cv.radarsText.split(/[\s,;]+/).map(s=>s.trim().toUpperCase()).filter(s=>/^[A-Z0-9]{3,5}$/.test(s));
+  return {name:cv.name.trim()||'Coverage area', office:cv.office||'', radars,
+    counties:sortCounties([...cv.selected.values()]).map(({id,st,name,fips,seat,lat,lon,radar})=>({id:id||`${st}C${fips.slice(3)}`,st,name,fips,seat:seat||'',lat,lon,radar:radar||''})),
+    updated:new Date().toISOString(), savedBy:APP_VERSION ? 'WeatherFeeds '+APP_VERSION : 'WeatherFeeds preview'};
+}
+async function saveCoverage(){
+  if (REGION_INFO.source==='shared' || cv.busy) return;
+  if (!cv.selected.size){ cv.msg = 'Pick at least one county.'; cv.msgWarn = true; renderCoverage(); return; }
+  // Each county's own radar (from its NWS point) feeds the radar list when no sites are typed in.
+  const missing = [...cv.selected.values()].filter(c=>!c.radar);
+  if (missing.length){
+    cv.busy = 'Checking counties with NWS…'; coverageStatus();
+    await pool(missing, 6, async c=>{ try{ c.radar = (await nws(`${API}/points/${c.lat},${c.lon}`, 2)).properties.radarStation||''; }catch{} });
+    cv.busy = null;
+  }
+  const region = buildRegion();
+  if (IS_APP){ cv.busy = 'Saving…'; coverageStatus(); postHost('regionSave', region); return; }   // the app reloads the page
+  const backups = store.get('wf.regionBackups.v1', []);
+  if (REGION_INFO.source==='local') backups.unshift({saved:new Date().toISOString(), region:REGION});
+  store.set('wf.regionBackups.v1', backups.slice(0,10));
+  store.set('wf.region.v1', region);
+  location.reload();
+}
+function exportCoverage(){
+  const region = buildRegion();
+  if (IS_APP){ postHost('regionExport', region); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(region, null, 2)], {type:'application/json'}));
+  a.download = `WeatherFeeds coverage - ${region.name.replace(/[\\/:*?"<>|]/g,'')} - ${localDate()}.json`;
+  a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  cv.msg = 'Backup file downloaded.'; cv.msgWarn = false; renderCoverage();
+}
+function importedRegion(region, label, error){
+  if (error || !validRegion(region)){ cv.msg = `Couldn't restore ${label||'that file'}: ${error||'not a WeatherFeeds coverage file.'}`; cv.msgWarn = true; renderCoverage(); return; }
+  editRegion(region, `Loaded ${label}. Check it, then Save & apply.`);
+}
+function listBackups(){
+  if (IS_APP){ postHost('regionBackups'); return; }
+  cv.backups = store.get('wf.regionBackups.v1', []).map((b,i)=>({file:String(i), saved:b.saved, name:b.region?.name, counties:b.region?.counties?.length||0}));
+  renderCoverage();
+}
+function restoreBackup(file){
+  if (file==='default'){ editRegion(DEFAULT_REGION, 'Loaded the built-in Memphis DMA. Save & apply to use it.'); return; }
+  if (IS_APP){ postHost('regionRestore', file); return; }
+  const b = store.get('wf.regionBackups.v1', [])[+file];
+  importedRegion(b?.region, `the backup from ${b ? new Date(b.saved).toLocaleString() : '?'}`);
+}
+HOST?.addEventListener('message', e=>{
+  const m = e.data;
+  if (!cv) return;
+  if (m?.type==='regionImported') importedRegion(m.region, m.file ? m.file.split(/[\\/]/).pop() : 'the file', m.error);
+  else if (m?.type==='regionBackupList'){ cv.backups = m.items||[]; renderCoverage(); }
+  else if (m?.type==='regionExported'){ cv.msg = m.error ? `Backup failed: ${m.error}` : `Backed up to ${m.file}`; cv.msgWarn = !!m.error; renderCoverage(); }
+  else if (m?.type==='regionSaved' && m.error){ cv.busy = null; cv.msg = `Not saved: ${m.error}`; cv.msgWarn = true; renderCoverage(); }
+});
+
+function coverageStatus(){
+  const states = new Set([...cv.selected.values()].map(c=>c.st));
+  document.getElementById('cvSummary').textContent = cv.busy || `${cv.selected.size} counties · ${states.size} state${states.size===1?'':'s'}`;
+  document.getElementById('cvSave').disabled = !!cv.busy || REGION_INFO.source==='shared' || !cv.selected.size;
+}
+function renderCoverage(){
+  if (!cv) return;
+  const shared = REGION_INFO.source==='shared';
+  const off = cv.officeCounties, inOffice = new Set((off||[]).map(c=>c.fips));
+  const extras = sortCounties([...cv.selected.values()].filter(c=>!inOffice.has(c.fips)));
+  const officeOpts = OFFICES.slice().sort((a,b)=>a.name.localeCompare(b.name))
+    .map(o=>`<option value="${o.id}" ${o.id===cv.office?'selected':''}>${esc(o.name)} (${o.id}) · ${esc(o.states.replace(/,/g,', '))} · ${o.count}</option>`).join('');
+  const autoRadars = [...new Set([...cv.selected.values()].map(c=>c.radar).filter(Boolean))].join(', ');
+  const byState = {}; for (const c of off||[]) (byState[c.st] ||= []).push(c);
+  const officeHtml = !cv.office ? '<div class="sub">Pick an NWS office to list its counties.</div>'
+    : !off ? `<div class="loading">${esc(cv.busy||'Loading…')}</div>`
+    : Object.entries(byState).map(([st, list])=>{
+        const n = list.filter(c=>cv.selected.has(c.fips)).length;
+        return `<div class="cvstate">${STATE_INFO[st][1]} <span class="sub">${n} of ${list.length}</span>
+            <button class="btn" data-cvall="${st}">All</button><button class="btn" data-cvnone="${st}">None</button></div>
+          <div class="cvlist">${list.map(c=>`<label class="${cv.selected.has(c.fips)?'':'off'}"><input type="checkbox" data-cvfips="${c.fips}" ${cv.selected.has(c.fips)?'checked':''}> ${esc(c.name)}</label>`).join('')}</div>`;
+      }).join('');
+  const backups = cv.backups;
+  document.getElementById('cvBody').innerHTML = `
+    ${shared ? `<div class="cvnote warn"><b>This PC uses the station's coverage area</b> from <code>${esc(REGION_INFO.path)}</code>, so it can't be saved here.
+      To change it for every PC: make the changes, <b>Back up to file…</b>, and save that file over <code>region.json</code> next to WeatherFeeds.exe on the share.</div>` : ''}
+    ${cv.msg ? `<div class="cvnote ${cv.msgWarn?'warn':''}">${esc(cv.msg)}</div>` : ''}
+    <section class="card">
+      <h3>Name and NWS office</h3>
+      <div class="row"><label for="cvName">Name</label><input type="text" id="cvName" value="${esc(cv.name)}" placeholder="e.g. Memphis DMA"></div>
+      <div class="row"><label for="cvOffice">NWS office</label><select id="cvOffice"><option value="">— pick an office —</option>${officeOpts}</select></div>
+      <div class="hint">Each NWS forecast office covers a set of counties (its County Warning Area). Pick one, then tick or untick counties.
+        Map of the areas: <a href="https://www.weather.gov/gis/CWABounds" target="_blank" rel="noopener" style="color:var(--accent)">weather.gov/gis/CWABounds ↗</a></div>
+      <div class="row"><label for="cvRadars">Radar sites</label><input type="text" id="cvRadars" value="${esc(cv.radarsText)}" placeholder="${esc(autoRadars||'automatic')}"></div>
+      <div class="hint">Leave blank to use each county's own NWS radar${autoRadars?` (${esc(autoRadars)})`:''}. The regional and national loops are always added.</div>
+
+      <h3 style="margin-top:18px">Add a county from another office</h3>
+      <div class="row"><select id="cvAddState"><option value="">State…</option>${Object.entries(STATE_INFO).sort((a,b)=>a[1][1].localeCompare(b[1][1])).map(([s,[,n]])=>`<option value="${s}" ${s===cv.addState?'selected':''}>${n}</option>`).join('')}</select>
+        <select id="cvAddCounty" ${cv.addState?'':'disabled'}><option value="">County…</option>${(stateZones[cv.addState]||[]).map(z=>`<option value="${z.id}">${esc(z.name)}</option>`).join('')}</select>
+        <button class="btn" id="cvAdd">+ Add</button></div>
+      ${extras.length ? `<div class="cvextra">${extras.map(c=>`<span>${esc(c.name)}, ${c.st}<button data-cvremove="${c.fips}" title="Remove">✕</button></span>`).join('')}</div>` : '<div class="sub">None added.</div>'}
+
+      <h3 style="margin-top:18px">Backups</h3>
+      <div class="hint">Every save keeps the previous coverage area here${IS_APP?' (newest 30)':' (newest 10)'}. <b>Back up to file…</b> makes a copy you can keep or use on another PC.</div>
+      <div class="cvbackups">
+        ${(backups||[]).map(b=>`<div><span>${esc(b.name||'Coverage area')} · ${b.counties} counties<br><small class="sub">saved ${new Date(b.saved).toLocaleString()}</small></span><button class="btn" data-cvrestore="${esc(b.file)}">Restore</button></div>`).join('')}
+        ${backups && !backups.length ? '<div><span class="sub">No automatic backups yet.</span></div>' : ''}
+        <div><span>Built-in default · Memphis DMA, 27 counties</span><button class="btn" data-cvrestore="default">Restore</button></div>
+      </div>
+    </section>
+    <section class="card">
+      <h3>${cv.office ? `Counties covered by NWS ${esc(officeById[cv.office]?.name||cv.office)}` : 'Counties'}</h3>
+      ${officeHtml}
+    </section>`;
+  coverageStatus();
+}
+
+document.getElementById('openCoverage').onclick = openCoverage;
+document.getElementById('cvSave').onclick = ()=>saveCoverage();
+document.getElementById('cvExport').onclick = exportCoverage;
+document.getElementById('cvImport').onclick = ()=>{ if (IS_APP) postHost('regionImport'); else document.getElementById('cvFile').click(); };
+document.getElementById('cvFile').onchange = async e=>{
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try{ importedRegion(JSON.parse(await f.text()), f.name); }catch(err){ importedRegion(null, f.name, 'it isn\'t valid JSON'); }
+};
+document.getElementById('cvBody').addEventListener('input', e=>{
+  if (e.target.id==='cvName') cv.name = e.target.value;
+  if (e.target.id==='cvRadars') cv.radarsText = e.target.value;
+});
+document.getElementById('cvBody').addEventListener('change', async e=>{
+  const t = e.target;
+  if (t.dataset.cvfips){
+    const c = cv.officeCounties.find(x=>x.fips===t.dataset.cvfips);
+    t.checked ? cv.selected.set(c.fips, c) : cv.selected.delete(c.fips);
+    t.closest('label').classList.toggle('off', !t.checked); coverageStatus();
+    const head = t.closest('.cvlist').previousElementSibling.querySelector('.sub'), list = cv.officeCounties.filter(x=>x.st===c.st);
+    head.textContent = `${list.filter(x=>cv.selected.has(x.fips)).length} of ${list.length}`;
+  }
+  if (t.id==='cvOffice' && t.value){
+    const keep = cv.selected.size && !confirm(`Replace the ${cv.selected.size} counties now selected with every county ${officeById[t.value].name} covers?\n\nOK: start from that office's counties.\nCancel: keep the current counties and just list that office's.`);
+    loadOffice(t.value, !keep);
+  }
+  if (t.id==='cvAddState'){
+    cv.addState = t.value; renderCoverage();
+    if (t.value) try{ await loadStateZones(t.value); renderCoverage(); }catch(err){ cv.msg = `Couldn't list ${STATE_INFO[t.value][1]} counties: ${err.message||err}`; cv.msgWarn = true; renderCoverage(); }
+  }
+});
+document.getElementById('cvBody').addEventListener('click', async e=>{
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.cvall || t.dataset.cvnone){
+    const st = t.dataset.cvall || t.dataset.cvnone;
+    for (const c of cv.officeCounties.filter(x=>x.st===st)) t.dataset.cvall ? cv.selected.set(c.fips, c) : cv.selected.delete(c.fips);
+    renderCoverage();
+  }
+  if (t.dataset.cvremove){ cv.selected.delete(t.dataset.cvremove); renderCoverage(); }
+  if (t.dataset.cvrestore) restoreBackup(t.dataset.cvrestore);
+  if (t.id==='cvAdd'){
+    const id = document.getElementById('cvAddCounty').value; if (!id) return;
+    cv.busy = 'Adding county…'; coverageStatus();
+    try{ const c = await zoneCounty(id); cv.selected.set(c.fips, c); cv.msg = `Added ${c.name}, ${c.st}.`; cv.msgWarn = false; }
+    catch(err){ cv.msg = `Couldn't add that county: ${err.message||err}`; cv.msgWarn = true; }
+    cv.busy = null; renderCoverage();
+  }
+});
+function showRegion(){
+  document.getElementById('regionLabel').textContent = `${REGION_NAME} · ${COUNTIES.length} counties · NWS api.weather.gov`;
+  document.title = `WeatherFeeds – ${REGION_NAME}`;
+  document.getElementById('regionSummary').textContent = `${REGION_NAME}: ${COUNTIES.length} counties in ${STATE_LIST.length} state${STATE_LIST.length===1?'':'s'}${REGION.office ? ` · NWS ${officeById[REGION.office]?.name||REGION.office}` : ''}`;
+  document.getElementById('regionSource').textContent = REGION_INFO.source==='shared' ? `Set by the station share (${REGION_INFO.path}). Every PC that runs WeatherFeeds from the share uses it.`
+    : REGION_INFO.source==='local' ? (IS_APP ? 'Saved on this PC.' : 'Saved in this browser.') : 'The built-in default.';
 }
 
 // ---------- Events ----------
@@ -1314,10 +1671,10 @@ if (IS_APP){
   setInterval(()=>postHost('sharedStatus', {}), 5*60000);
   if (!prefs.contact) document.body.classList.add('settings-open');   // first run: ask for the NWS contact email
 }
-applyTheme(); showUA(); showVersion(); updateSoundBanner();
+applyTheme(); showUA(); showVersion(); showRegion(); updateSoundBanner();
 render();
 refreshAlerts();
-loadHistory().then(()=>{ for (const s of ['TN','AR','MS']) refreshState(s); });
+loadHistory().then(()=>{ for (const s of STATE_LIST) refreshState(s); });
 refreshRivers();
 </script>
 </body>

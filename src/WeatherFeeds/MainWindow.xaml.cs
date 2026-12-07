@@ -28,6 +28,8 @@ public partial class MainWindow : Window
     // Central share (WeatherFeeds.shared.json next to the exe): read-only here; only --collect writes to it.
     readonly SharedConfig? shared = LoadSharedConfig();
     HistoryStore? SharedHistory => shared?.HistoryFolderFull is string f ? new HistoryStore(f) : null;
+    RegionStore Regions => new(DataDir, shared);
+    string? hostScriptId;     // the injected window.WF_HOST script, replaced when the coverage area changes
 
     static SharedConfig? LoadSharedConfig()
     {
@@ -60,7 +62,7 @@ public partial class MainWindow : Window
         // --startup: launched by the "Start with Windows" Run entry; start out of the way.
         launchedAtSignIn = args.Contains(StartupRegistration.Arg) && selfTestOut == null;
 
-        Title = $"WeatherFeeds {Version} – Memphis DMA";
+        Title = $"WeatherFeeds {Version} – {RegionName()}";
         // On a station install, the shared config supplies the NWS contact so each user isn't asked for one.
         if (settings.UserAgent == HostSettings.DefaultUserAgent && shared?.ContactEmail?.Contains('@') == true)
             settings.UserAgent = HostSettings.SanitizeUserAgent($"WeatherFeeds/{Version} ({shared.ContactEmail.Trim()})");
@@ -145,9 +147,83 @@ public partial class MainWindow : Window
                 await RunSelfTestAsync();
             };
         }
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(
-            $"window.WF_HOST = {JsonSerializer.Serialize(new { userAgent = settings.UserAgent, version = Version, build = Build, startup = StartupRegistration.IsEnabled() })};");
+        await InjectHostInfoAsync();
         core.Navigate($"https://{AppHost}/index.html{(demo ? "?demo" : "")}");
+    }
+
+    /// <summary>window.WF_HOST, set before the page's own script runs: User-Agent, version, startup, coverage area.</summary>
+    async Task InjectHostInfoAsync()
+    {
+        var core = Web.CoreWebView2;
+        if (hostScriptId != null) core.RemoveScriptToExecuteOnDocumentCreated(hostScriptId);
+        var region = Regions.Load();
+        hostScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+            $"window.WF_HOST = {JsonSerializer.Serialize(new
+            {
+                userAgent = settings.UserAgent, version = Version, build = Build, startup = StartupRegistration.IsEnabled(),
+                region = region == null ? null : new { region = region.Region, shared = region.Shared, path = region.Path },
+                sharedRegionPath = shared?.RegionFileFull,
+            })};");
+    }
+
+    string RegionName()
+    {
+        try { return Regions.Load()?.Name ?? RegionStore.NameOf(RegionStore.DefaultRegion()); }
+        catch { return "Weather dashboard"; }
+    }
+
+    // ---------------------------------------------------------------- Coverage area (Settings → Coverage area)
+
+    void PostToPage(object message) => Web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message));
+
+    async void SaveRegion(JsonElement region)
+    {
+        var error = Regions.Save(region.GetRawText());
+        if (error != null) { PostToPage(new { type = "regionSaved", error }); return; }
+        Title = $"WeatherFeeds {Version} – {RegionName()}";
+        if (tray != null) tray.Text = Trim($"WeatherFeeds {Version} – {RegionName()}", 63);
+        await InjectHostInfoAsync();
+        Web.CoreWebView2.Reload();        // the page builds its panels from the coverage area at load
+    }
+
+    void ExportRegion(JsonElement region)
+    {
+        var name = RegionStore.NameOf(region);
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Back up the coverage area",
+            FileName = $"WeatherFeeds coverage - {string.Concat(name.Split(Path.GetInvalidFileNameChars()))} - {DateTime.Now:yyyy-MM-dd}.json",
+            Filter = "Coverage area (*.json)|*.json",
+            DefaultExt = ".json",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            File.WriteAllText(dlg.FileName, JsonSerializer.Serialize(region, new JsonSerializerOptions { WriteIndented = true }));
+            PostToPage(new { type = "regionExported", file = dlg.FileName });
+        }
+        catch (Exception ex) { PostToPage(new { type = "regionExported", error = ex.Message }); }
+    }
+
+    void ImportRegion()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Restore a coverage area", Filter = "Coverage area (*.json)|*.json|All files (*.*)|*.*" };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var json = File.ReadAllText(dlg.FileName);
+            if (!RegionStore.Validate(json, out var root, out var error)) { PostToPage(new { type = "regionImported", error, file = dlg.FileName }); return; }
+            PostToPage(new { type = "regionImported", region = root, file = dlg.FileName });
+        }
+        catch (Exception ex) { PostToPage(new { type = "regionImported", error = ex.Message, file = dlg.FileName }); }
+    }
+
+    void RestoreRegionBackup(string? file)
+    {
+        var json = Regions.ReadBackup(file);
+        if (json == null || !RegionStore.Validate(json, out var root, out var error))
+        { PostToPage(new { type = "regionImported", error = "That backup can't be read.", file }); return; }
+        PostToPage(new { type = "regionImported", region = root, file });
     }
 
     /// <summary>Messages posted by the page with chrome.webview.postMessage({type, value}).</summary>
@@ -217,6 +293,22 @@ public partial class MainWindow : Window
                     settings.HistoryDays = Math.Clamp(value.GetInt32(), 1, 3650);
                     SaveSettings();
                     history.TrimAll(settings.HistoryDays);
+                    break;
+                case "regionSave":
+                    if (Regions.SharedPath == null) SaveRegion(value.Clone());
+                    else PostToPage(new { type = "regionSaved", error = "This PC uses the station's coverage area from the share, so it can't be changed here." });
+                    break;
+                case "regionExport":
+                    ExportRegion(value.Clone());
+                    break;
+                case "regionImport":
+                    ImportRegion();
+                    break;
+                case "regionBackups":
+                    PostToPage(new { type = "regionBackupList", items = Regions.Backups() });
+                    break;
+                case "regionRestore":
+                    RestoreRegionBackup(value.GetString());
                     break;
                 case "openHistory":
                     Directory.CreateDirectory(history.Directory);
@@ -328,7 +420,7 @@ public partial class MainWindow : Window
         tray = new Forms.NotifyIcon
         {
             Icon = LoadTrayIcon(),
-            Text = $"WeatherFeeds {Version} – Memphis DMA",
+            Text = Trim($"WeatherFeeds {Version} – {RegionName()}", 63),
             ContextMenuStrip = menu,
             Visible = true,
         };
@@ -479,6 +571,8 @@ public partial class MainWindow : Window
                 " startupBox: document.getElementById('startup').checked, startupRow: getComputedStyle(document.getElementById('startup').closest('.row')).display," +
                 " collectorBanner: document.getElementById('collectorBanner').classList.contains('show') ? document.getElementById('collectorBanner').textContent : null," +
                 " alertLogButton: document.querySelector('[data-alertlog]')?.textContent.trim() || null, counties: Object.values(data).filter(d => d.obs && d.fc).length," +
+                " region: REGION_NAME, regionSource: REGION_INFO.source, regionCounties: COUNTIES.length, states: STATE_LIST.join(',')," +
+                " radarSites: RADAR_SITES.map(r => r[0]).join(','), climateSites: (CLIMATE_SITES||[]).map(s => s.sid).join(',')," +
                 " errors: Object.values(data).filter(d => d.err).length, alerts: alerts.length, alertErr: alertMeta.err," +
                 " audio: actx ? actx.state : 'none', banner: document.getElementById('soundBanner').className," +
                 " grids: Object.values(data).filter(d => d.grid).length, historyStations: Object.keys(hist).length," +

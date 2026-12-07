@@ -1,10 +1,14 @@
 # WeatherFeeds
 
-A Windows 10/11 weather dashboard for the **Memphis DMA** (27 counties in Tennessee, Arkansas and Mississippi), built on the free National Weather Service API at [api.weather.gov](https://www.weather.gov/documentation/services-web-api).
+A Windows 10/11 weather dashboard for any set of US counties, built on the free National Weather Service API at [api.weather.gov](https://www.weather.gov/documentation/services-web-api). The built-in coverage area is the **Memphis DMA** (27 counties in Tennessee, Arkansas and Mississippi).
 
 ## Features
 
-- **Four-panel dashboard:** one panel each for Tennessee, Arkansas and Mississippi, plus a High Alerts panel.
+- **Coverage area:** Settings → **Edit coverage area…** picks an NWS forecast office and lists every county it covers. Tick or untick counties, and add counties from other offices.
+  - Everything follows the chosen counties: the state panels, the alert area, radar sites, river gauges, climate sites, storm reports and the collector's stations.
+  - **Backups:** every save keeps the previous area (newest 30). **Back up to file…** and **Restore from file…** copy an area between PCs. The built-in Memphis DMA can always be restored.
+  - A station can set one area for every PC by putting a `region.json` next to the exe on the share (see below).
+- **Dashboard:** one panel per state in the coverage area, plus a High Alerts panel.
   - Each county row shows the current temperature, conditions, today's high/low and an alert badge.
 - **County detail screen:** click a state panel to see every county in that state.
   - Current observation: temperature, wind, gusts and humidity.
@@ -79,6 +83,7 @@ That command also writes `icon-256.png`. Copy it to `wwwroot/icon.png`, which th
 
 Everything lives in `%LOCALAPPDATA%\WeatherFeeds\`:
 - `settings.json`: the window size and position, always-on-top, minimize-to-tray, and the User-Agent.
+- `region.json`: this PC's coverage area, if one has been saved (otherwise the built-in Memphis DMA is used). `region-backups\` keeps the previous 30.
 - `history\`: one CSV per weather station (time, temperature, dew point, pressure, wind, gust, humidity). The app keeps 30 days by default, adjustable to 7, 90 or 365 in Settings. NWS itself only keeps a few days, so longer trends build up while the app runs. Settings has an **Open history folder** button.
 - `WebView2\`: your dashboard preferences, cached NWS grid lookups and which alerts you've acknowledged.
 
@@ -110,9 +115,14 @@ Without a collector, history only builds while someone has the app open. Gaps of
    - Each copy reads the shared history and never writes to it, so the share only ever has one writer.
    - Each copy also keeps its own local history as a fallback.
    - Settings → History shows when the collector last ran, and warns if that was more than 3 hours ago.
+4. **Optional: one coverage area for every PC.**
+   - On any PC, set up the area in Settings → **Edit coverage area…**, then click **Back up to file…**.
+   - Save the file as `region.json` next to `WeatherFeeds.exe` on the share (or name another file with `"regionFile"` in the shared config).
+   - Every copy started from the share then uses it and can't change it locally. The collector covers the same counties; its station list rebuilds automatically when the area changes.
+   - Without a `region.json`, each PC uses its own saved area and the collector uses the built-in Memphis DMA.
 
 What the collector does on each run:
-- It builds its station list from the three nearest stations to each county seat (`counties.js`) and refreshes the list weekly.
+- It builds its station list from the three nearest stations to each county seat in the coverage area, and refreshes the list weekly or whenever the area changes.
 - It downloads each station's new readings, following NWS paging, and backfills up to 7 days if a station's history has a gap.
 - It writes `collector.log` and `collector-status.json` in the history folder.
 - Only one collector can run per folder at a time.
@@ -130,7 +140,7 @@ What the collector does on each run:
 | 1 | Some stations failed |
 | 2 | Nothing worked |
 | 3 | Another collector is already running |
-| 4 | Setup problem (no folder or contact) |
+| 4 | Setup problem (no folder or contact, or a `region.json` that can't be used) |
 
 **Updating the app on the share:** Windows won't replace `WeatherFeeds.exe` while anyone has it open, and that includes the collector's short runs. Copy the new exe in when users have closed the app.
 
@@ -152,10 +162,14 @@ Command-line options:
 
 ## Counties
 
+The built-in coverage area, used until another is chosen:
+
 | State | Counties |
 |---|---|
 | Tennessee (9) | Shelby, Fayette, Tipton, Lauderdale, Haywood, Crockett, Dyer, Hardeman, McNairy |
 | Arkansas (7) | Crittenden, Cross, Lee, Mississippi, Phillips, Poinsett, St. Francis |
 | Mississippi (11) | DeSoto, Marshall, Tate, Tunica, Benton, Tippah, Alcorn, Panola, Lafayette, Coahoma, Quitman |
 
-Each county's forecast and nearest observation station come from its county seat's coordinates. Alerts are matched by county FIPS (SAME) code. The county list is the `COUNTIES` table near the top of the script in `index.html`.
+Each county's forecast and nearest observation station come from its county seat's coordinates. Counties added in the editor use a point inside the county's NWS map shape instead. Alerts are matched by county FIPS (SAME) code.
+
+The built-in list is `DEFAULT_REGION` in `wwwroot/counties.js`. The office picker's list is `wwwroot/offices.js`, generated from api.weather.gov; Key West is left out because NWS lists no counties for it.

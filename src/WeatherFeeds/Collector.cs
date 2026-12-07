@@ -57,8 +57,12 @@ public static class Collector
 
             var store = new HistoryStore(folder);
             var started = DateTimeOffset.UtcNow;
+            List<JsonElement> counties;
+            string regionSource;
+            try { counties = RegionStore.CollectorCounties(shared, out regionSource); }
+            catch (Exception ex) { log.Write($"ERROR: the coverage file can't be used: {ex.Message}"); return 4; }
             List<string> stations;
-            try { stations = await StationListAsync(http, folder, store, log); }
+            try { stations = await StationListAsync(http, folder, store, log, counties); }
             catch (Exception ex) { log.Write($"ERROR: could not build the station list: {ex.Message}"); return 2; }
 
             int ok = 0, failed = 0, added = 0;
@@ -82,7 +86,7 @@ public static class Collector
             // Moderate-or-higher alerts for the DMA, appended to alerts.csv (see AlertLog).
             int alertsNew = 0, alertsTotal = 0;
             string? alertsError = null;
-            try { (alertsNew, alertsTotal) = await AlertLog.UpdateAsync(url => GetJsonAsync(http, url), Api, folder, CountyList()); }
+            try { (alertsNew, alertsTotal) = await AlertLog.UpdateAsync(url => GetJsonAsync(http, url), Api, folder, CountyList(counties)); }
             catch (IOException ex) { alertsError = $"alerts.csv is in use, will catch up next run ({ex.Message})"; }
             catch (Exception ex) { alertsError = ex.Message; }
             if (alertsError != null) log.Write($"Alert log: {alertsError}");
@@ -92,6 +96,7 @@ public static class Collector
                 lastRun = started.ToString("o"), finished = DateTimeOffset.UtcNow.ToString("o"),
                 version, stations = stations.Count, ok, failed, newReadings = added, retentionDays = days,
                 machine = Environment.MachineName, alertsNew, alertsTotal, alertsError,
+                coverage = regionSource, counties = counties.Count,
             };
             File.WriteAllText(Path.Combine(folder, "collector-status.json"), JsonSerializer.Serialize(status, new JsonSerializerOptions { WriteIndented = true }));
             log.Write($"Done: {ok}/{stations.Count} stations, {added} new readings{(failed > 0 ? $", {failed} failed" : "")}; " +
@@ -104,17 +109,28 @@ public static class Collector
     /// The three nearest NWS stations to each county seat (the dashboard uses the first one reporting),
     /// cached in stations.json for a week, plus any station that already has a history file.
     /// </summary>
-    static async Task<List<string>> StationListAsync(HttpClient http, string folder, HistoryStore store, Log log)
+    static async Task<List<string>> StationListAsync(HttpClient http, string folder, HistoryStore store, Log log, List<JsonElement> counties)
     {
+        // The cache records which counties it was built for, so changing the coverage area rebuilds it.
         var cache = Path.Combine(folder, "stations.json");
+        var key = RegionStore.Key(counties);
         List<string>? list = null;
         if (File.Exists(cache) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cache) < StationListMaxAge)
-            list = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(cache));
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(cache));
+                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("region", out var r) && r.GetString() == key)
+                    list = doc.RootElement.GetProperty("stations").EnumerateArray().Select(s => s.GetString()!).ToList();
+            }
+            catch (JsonException) { /* old or damaged cache: rebuild */ }
+        }
         if (list == null)
         {
             list = [];
-            foreach (var (lat, lon) in Counties())
+            foreach (var c in counties)
             {
+                double lat = c.GetProperty("lat").GetDouble(), lon = c.GetProperty("lon").GetDouble();
                 var point = await GetJsonAsync(http, $"{Api}/points/{lat.ToString("0.####", CultureInfo.InvariantCulture)},{lon.ToString("0.####", CultureInfo.InvariantCulture)}");
                 var stationsUrl = point.RootElement.GetProperty("properties").GetProperty("observationStations").GetString()!;
                 using var st = await GetJsonAsync(http, stationsUrl);
@@ -123,30 +139,15 @@ public static class Collector
                 point.Dispose();
             }
             list = list.Where(HistoryStore.IsStationId).Distinct().OrderBy(s => s).ToList();
-            File.WriteAllText(cache, JsonSerializer.Serialize(list));
-            log.Write($"Station list refreshed: {list.Count} stations.");
+            File.WriteAllText(cache, JsonSerializer.Serialize(new { region = key, counties = counties.Count, stations = list }));
+            log.Write($"Station list refreshed: {list.Count} stations for {counties.Count} counties.");
         }
         return list.Concat(store.Stations()).Distinct().OrderBy(s => s).ToList();
     }
 
-    /// <summary>County-seat coordinates from the embedded counties.js (the same list the dashboard uses).</summary>
-    static IEnumerable<(double Lat, double Lon)> Counties() =>
-        CountiesJson(c => (c.GetProperty("lat").GetDouble(), c.GetProperty("lon").GetDouble()));
-
-    /// <summary>State, name and 6-digit FIPS of each DMA county, for matching alerts.</summary>
-    static List<AlertLog.County> CountyList() =>
-        CountiesJson(c => new AlertLog.County(c.GetProperty("st").GetString()!, c.GetProperty("name").GetString()!, c.GetProperty("fips").GetString()!));
-
-    static List<T> CountiesJson<T>(Func<JsonElement, T> select)
-    {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("wwwroot/counties.js")
-            ?? throw new InvalidOperationException("counties.js is missing from the build");
-        var js = new StreamReader(stream).ReadToEnd();
-        var start = js.IndexOf('=', js.IndexOf("const COUNTIES", StringComparison.Ordinal)) + 1;
-        var json = js[start..(js.LastIndexOf(']') + 1)];
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.EnumerateArray().Select(select).ToList();
-    }
+    /// <summary>State, name and 6-digit FIPS of each covered county, for matching alerts.</summary>
+    static List<AlertLog.County> CountyList(List<JsonElement> counties) =>
+        counties.Select(c => new AlertLog.County(c.GetProperty("st").GetString()!, c.GetProperty("name").GetString()!, c.GetProperty("fips").GetString()!)).ToList();
 
     /// <summary>
     /// Observations since the last saved reading. NWS keeps 7 days: if the saved history doesn't reach back that far,

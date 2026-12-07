@@ -18,8 +18,16 @@ public sealed class SharedConfig
     /// <summary>How many days the collector keeps.</summary>
     public int? CollectorRetentionDays { get; set; }
 
+    /// <summary>
+    /// Station coverage area (counties) used by every copy started from the share and by --collect:
+    /// relative to the config file, or a full/UNC path. Defaults to region.json next to the config; used only if it exists.
+    /// </summary>
+    public string? RegionFile { get; set; }
+
     /// <summary>HistoryFolder resolved to a full path.</summary>
     public string? HistoryFolderFull { get; private set; }
+    /// <summary>RegionFile (or the default region.json) resolved to a full path; it may not exist.</summary>
+    public string RegionFileFull { get; private set; } = "";
     public string ConfigPath { get; private set; } = "";
 
     static readonly JsonSerializerOptions Options = new()
@@ -35,8 +43,10 @@ public sealed class SharedConfig
         if (!File.Exists(path)) return null;
         var cfg = JsonSerializer.Deserialize<SharedConfig>(File.ReadAllText(path), Options) ?? new SharedConfig();
         cfg.ConfigPath = path;
+        var dir = Path.GetDirectoryName(path)!;
         if (!string.IsNullOrWhiteSpace(cfg.HistoryFolder))
-            cfg.HistoryFolderFull = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, cfg.HistoryFolder));
+            cfg.HistoryFolderFull = Path.GetFullPath(Path.Combine(dir, cfg.HistoryFolder));
+        cfg.RegionFileFull = Path.GetFullPath(Path.Combine(dir, string.IsNullOrWhiteSpace(cfg.RegionFile) ? RegionStore.FileName : cfg.RegionFile));
         return cfg;
     }
 }
